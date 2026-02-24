@@ -111,6 +111,11 @@ const PRESETS = [
     state: { level:5, ac:15, attacks:[{id:1,weapon:"Custom",customDice:"8d6",extraDmg:"",atkBonus:7,flatMod:0,count:1,adv:"normal",gwf:false,graze:false,extraCrit:false,atkType:"save",dc:15,targetSave:2,targets:3}],
       feats:{gwm:false,savage:false,pam:false}, conditions:[], edition:"2024" }
   },
+  {
+    icon:"💫", name:"Sorcerer", sub:"Scorching Ray",
+    state: { level:5, ac:15, attacks:[{id:1,weapon:"Custom",customDice:"2d6",extraDmg:"",atkBonus:7,flatMod:0,count:3,adv:"normal",gwf:false,graze:false,extraCrit:false,atkType:"attack"}],
+      feats:{gwm:false,savage:false,pam:false}, conditions:[], edition:"2024" }
+  },
 ];
 
 // ─── TOOLTIP ──────────────────────────────────────────────────────────────────
