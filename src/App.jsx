@@ -646,7 +646,6 @@ export default function App() {
       if (edition==="5e" && feats.gwm) xFlat += 10;
       if (edition==="5e" && feats.ss) xFlat += 10;
       if (edition==="2024" && feats.gwm) xFlat += prof;
-      if (feats.charger && isFirst) xFlat += 8;
 
       const effW = { groups: wDice.groups, b: wDice.b + xFlat };
       const { pHit, pCrit, pNormal, pMiss } = hitProbs(ac, atkMod, critThresh, adv);
@@ -657,14 +656,16 @@ export default function App() {
       // Type bonuses
       if (feats.slasher && w.type==="Slashing") { avgH+=.5; avgC+=.5; }
       if (feats.crusher && w.type==="Bludgeoning") { avgH+=.5; avgC+=.5; }
-      if (feats.savage && isFirst) { const sb=savageBonus(wDice.groups); avgH+=sb; avgC+=sb; }
       // Piercer extra crit die
       if (feats.piercer && w.type==="Piercing" && wDice.groups.length>0) {
         avgC += (wDice.groups[0].s+1)/2;
       }
 
       const grazeDmg = atk.graze ? (atk.flatMod||0)*mult : 0;
-      const dpr = (pNormal*avgH + pCrit*avgC + pMiss*grazeDmg) * mult * (atk.count||1);
+      let dpr = (pNormal*avgH + pCrit*avgC + pMiss*grazeDmg) * mult * (atk.count||1);
+      // Once-per-turn bonuses — applied outside the count multiplier
+      if (feats.charger && isFirst) dpr += pHit * 8 * mult;
+      if (feats.savage && isFirst) dpr += pHit * savageBonus(wDice.groups) * mult;
 
       rows.push({ atkType:"attack", dpr, pHit, pCrit, pNormal, pMiss,
         avgHit:avgH*mult, avgCrit:avgC*mult, grazeDmg, label:atk.weapon,
@@ -695,7 +696,8 @@ export default function App() {
     return Array.from({length:17},(_,i) => {
       const testAC = i + 8;
       let t = 0;
-      attacks.forEach(atk => {
+      attacks.forEach((atk, atkIdx) => {
+        const isFirst = atkIdx === 0;
         const w = WEAPONS.find(x=>x.name===atk.weapon)||WEAPONS[WEAPONS.length-1];
         const wD = parseDice(atk.weapon==="Custom"?atk.customDice:w.dice);
         const rD = parseDice(atk.extraDmg)||null;
@@ -709,26 +711,46 @@ export default function App() {
           const full=(avgExpr(wD)+(atk.flatMod||0)+avgExpr(rD))*dmgMult;
           t+=(pFail*full+(1-pFail)*full/2)*(atk.count||1)*(atk.targets||1); return;
         }
+        const adv = globalAdv === "adv" && feats.elven ? "triple" : globalAdv;
         let atkMod=atk.atkBonus+(feats.bless?2.5:0);
         let xFlat=0;
         if(edition==="5e"&&feats.gwm){atkMod-=5;xFlat+=10;}
+        if(edition==="5e"&&feats.ss){atkMod-=5;xFlat+=10;}
         if(edition==="2024"&&feats.gwm)xFlat+=prof;
         const effW={groups:wD.groups,b:wD.b+xFlat};
-        const {pHit,pCrit,pNormal,pMiss}=hitProbs(testAC,atkMod,critThresh,globalAdv);
-        const avgH=avgExpr(effW,atk.gwf,edition)+(atk.flatMod||0)+avgExpr(rD);
-        const avgC=avgH+avgExpr({groups:effW.groups,b:0},atk.gwf,edition)+(rD&&edition==="5e"?avgExpr(rD):0);
+        const {pHit,pCrit,pNormal,pMiss}=hitProbs(testAC,atkMod,critThresh,adv);
+        let avgH=avgExpr(effW,atk.gwf,edition)+(atk.flatMod||0)+avgExpr(rD);
+        let avgC=avgH+avgExpr({groups:effW.groups,b:0},atk.gwf,edition)+(rD&&edition==="5e"?avgExpr(rD):0);
+        if(feats.slasher&&w.type==="Slashing"){avgH+=.5;avgC+=.5;}
+        if(feats.crusher&&w.type==="Bludgeoning"){avgH+=.5;avgC+=.5;}
+        if(feats.piercer&&w.type==="Piercing"&&wD.groups.length>0) avgC+=(wD.groups[0].s+1)/2;
         const graze=atk.graze?(atk.flatMod||0)*dmgMult:0;
-        t+=(pNormal*avgH+pCrit*avgC+pMiss*graze)*dmgMult*(atk.count||1);
+        let atkt=(pNormal*avgH+pCrit*avgC+pMiss*graze)*dmgMult*(atk.count||1);
+        if(feats.charger&&isFirst) atkt+=pHit*8*dmgMult;
+        if(feats.savage&&isFirst) atkt+=pHit*savageBonus(wD.groups)*dmgMult;
+        t += atkt;
       });
+      // PAM bonus attack
+      const base = attacks[0];
+      if (base && feats.pam) {
+        const d = parseDice("1d4");
+        const pamAdv = globalAdv === "adv" && feats.elven ? "triple" : globalAdv;
+        const pamMod = base.atkBonus + (feats.bless?2.5:0);
+        const {pCrit,pNormal}=hitProbs(testAC,pamMod,critThresh,pamAdv);
+        const avgH=avgExpr(d)+(base.flatMod||0);
+        t+=(pNormal*avgH+pCrit*(avgH+avgExpr(d)))*dmgMult;
+      }
       return { ac:testAC, dpr:+t.toFixed(1) };
     });
-  }, [dprResult, ac]);
+  }, [attacks, feats, edition, critThresh, dmgMult, prof, globalAdv]);
 
   // ── Dice roller ───────────────────────────────────────────────────────────────
   function rollDie(s){return Math.floor(Math.random()*s)+1;}
   function rollRound() {
     const results=[]; let total=0;
-    attacks.forEach(atk => {
+    let firstHitLanded=false;
+    attacks.forEach((atk, atkIdx) => {
+      const isFirst=atkIdx===0;
       const w=WEAPONS.find(x=>x.name===atk.weapon)||WEAPONS[WEAPONS.length-1];
       const wD=parseDice(atk.weapon==="Custom"?atk.customDice:w.dice);
       const rD=parseDice(atk.extraDmg)||null;
@@ -755,6 +777,7 @@ export default function App() {
       const adv=globalAdv==="adv"&&feats.elven?"triple":globalAdv;
       let atkMod=atk.atkBonus+(feats.bless?rollDie(4):0);
       if(edition==="5e"&&feats.gwm)atkMod-=5;
+      if(edition==="5e"&&feats.ss)atkMod-=5;
       for(let c=0;c<(atk.count||1);c++){
         const dice=[rollDie(20)];
         if(adv!=="normal")dice.push(rollDie(20));
@@ -765,14 +788,17 @@ export default function App() {
         const hits=d20!==1&&(isCrit||hitTotal>=ac);
         let xFlat=0;
         if(edition==="5e"&&feats.gwm)xFlat+=10;
+        if(edition==="5e"&&feats.ss)xFlat+=10;
         if(edition==="2024"&&feats.gwm)xFlat+=prof;
         let dmg=0;
         if(hits){
-          let wd=wD.groups.reduce((s,g)=>{let r=0;for(let i=0;i<g.n;i++){let x=rollDie(g.s);if(atk.gwf&&x<=2)x=edition==="5e"?rollDie(g.s):3;r+=x;}return s+r;},wD.b+(atk.flatMod||0)+xFlat);
+          const chargerBonus=feats.charger&&isFirst&&!firstHitLanded?8:0;
+          let wd=wD.groups.reduce((s,g)=>{let r=0;for(let i=0;i<g.n;i++){let x=rollDie(g.s);if(atk.gwf&&x<=2)x=edition==="5e"?rollDie(g.s):3;r+=x;}return s+r;},wD.b+(atk.flatMod||0)+xFlat+chargerBonus);
           if(isCrit)wd+=wD.groups.reduce((s,g)=>{let r=0;for(let i=0;i<g.n;i++){let x=rollDie(g.s);if(atk.gwf&&x<=2)x=edition==="5e"?rollDie(g.s):3;r+=x;}return s+r;},0);
           let rd=rD?rD.groups.reduce((s,g)=>{let r=0;for(let i=0;i<g.n;i++)r+=rollDie(g.s);return s+r;},rD.b):0;
           if(isCrit&&rD&&edition==="5e")rd+=rD.groups.reduce((s,g)=>{let r=0;for(let i=0;i<g.n;i++)r+=rollDie(g.s);return s+r;},0);
           dmg=Math.floor((wd+rd)*dmgMult);
+          firstHitLanded=true;
         } else if(atk.graze&&atk.flatMod>0) {
           dmg=Math.floor((atk.flatMod||0)*dmgMult);
         }
@@ -780,6 +806,27 @@ export default function App() {
         results.push({name:atk.weapon+((atk.count||1)>1?` #${c+1}`:""),dmg,type:"ATK",hit:hits,crit:isCrit,graze:!hits&&atk.graze&&(atk.flatMod||0)>0,detail:`[${dice.join(",")}] → ${d20}+${atkMod}=${hitTotal} — ${isCrit?"💥 CRITICAL HIT!":hits?"Hit":atk.graze?"Graze":"Miss"}`});
       }
     });
+    // PAM bonus attack
+    const base=attacks[0];
+    if(base&&feats.pam){
+      const pamMod=base.atkBonus+(feats.bless?rollDie(4):0);
+      const pamAdv=globalAdv==="adv"&&feats.elven?"triple":globalAdv;
+      const pamDice=[rollDie(20)];
+      if(pamAdv!=="normal")pamDice.push(rollDie(20));
+      if(pamAdv==="triple")pamDice.push(rollDie(20));
+      const pamD20=pamAdv==="dis"?Math.min(...pamDice):Math.max(...pamDice);
+      const pamTotal=pamD20+pamMod;
+      const pamCrit=pamD20>=critThresh;
+      const pamHit=pamD20!==1&&(pamCrit||pamTotal>=ac);
+      let pamDmg=0;
+      if(pamHit){
+        pamDmg=rollDie(4)+(base.flatMod||0);
+        if(pamCrit)pamDmg+=rollDie(4);
+        pamDmg=Math.floor(pamDmg*dmgMult);
+      }
+      total+=pamDmg;
+      results.push({name:"PAM Bonus (1d4+mod)",dmg:pamDmg,type:"ATK",hit:pamHit,crit:pamCrit,graze:false,detail:`[${pamDice.join(",")}] → ${pamD20}+${pamMod}=${pamTotal} — ${pamCrit?"💥 CRITICAL HIT!":pamHit?"Hit":"Miss"}`});
+    }
     setRolled({results,total});
     setShowRoll(true);
     setTimeout(()=>resultsRef.current?.scrollIntoView({behavior:"smooth"}),100);
@@ -1009,6 +1056,8 @@ export default function App() {
                       {[
                         {k:"gwm",icon:"💪",name:"Great Weapon Master",
                           desc:edition==="5e"?"-5 to hit, +10 damage (risky!)":"+Prof bonus damage on hits (2024)"},
+                        ...(edition==="5e"?[{k:"ss",icon:"🎯",name:"Sharpshooter",
+                          desc:"-5 to hit, +10 damage at range. (5e only)"}]:[]),
                         {k:"savage",icon:"🎲",name:"Savage Attacker",
                           desc:"Roll weapon damage dice twice, keep higher (once/turn)"},
                         {k:"pam",icon:"⚔️",name:"Polearm Master",
